@@ -5,3 +5,6 @@ cdk.out/
 *.log
 oci/
 .claude/memory/
+
+__pycache__/
+*.pyc

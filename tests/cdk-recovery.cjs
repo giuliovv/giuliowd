@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');
+const cdk=require('../infra/node_modules/aws-cdk-lib');
+const ec2=require('../infra/node_modules/aws-cdk-lib/aws-ec2');
+const {Template}=require('../infra/node_modules/aws-cdk-lib/assertions');
+ec2.Vpc.fromLookup=(scope,id)=>ec2.Vpc.fromVpcAttributes(scope,id,{vpcId:'vpc-test',availabilityZones:['us-east-1a'],publicSubnetIds:['subnet-test'],publicSubnetRouteTableIds:['rtb-test']});
+const {ClaudeServerStack}=require('../infra/lib/claude-server-stack');
+const app=new cdk.App({context:{agentConfigParameter:'/agents/config',bridgeRevision:'a'.repeat(40),sshPublicKey:'ssh-ed25519 AAAA test'}});
+const stack=new ClaudeServerStack(app,'RecoveryTest',{env:{account:'111111111111',region:'us-east-1'}});
+const resources=Template.fromStack(stack).toJSON().Resources;
+const data=JSON.stringify(Object.values(resources).find(x=>x.Type==='AWS::EC2::Instance').Properties.UserData);
+assert(data.includes('agent-bootstrap.log'));assert(!data.includes('tmux new-session'));assert(!data.includes('REPLACE_ME'));
+const read=Object.values(resources).filter(x=>x.Type==='AWS::IAM::Policy').flatMap(x=>x.Properties.PolicyDocument.Statement).find(x=>x.Action==='ssm:GetParameter');
+assert(read);assert(JSON.stringify(read.Resource).includes('parameter/agents/config'));
+assert(data.includes('systemctl disable claude-channels codex-telegram'));
+console.log('CDK recovery assertions passed.');

@@ -11,7 +11,7 @@ const env = {
 };
 
 // Claude Code Channels server (t4g.nano, ARM64)
-new ClaudeServerStack(app, 'ClaudeServer', { env });
+new ClaudeServerStack(app, app.node.tryGetContext('agentStackName') || 'ClaudeServer', { env });
 
 // Static site hosting — deploy with:
 // cdk deploy StaticSite-<name> --context siteName=<name> --context contentPath=<path>

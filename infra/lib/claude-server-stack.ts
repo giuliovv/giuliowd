@@ -2,6 +2,8 @@ import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
+import * as fs from 'fs';
+import * as path from 'path';
 
 const SSH_PUBLIC_KEY = 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDRvci6XqMvALIJnbpQPrNsJjFxsifxLsviQgUOEe9gHvIPBAUI8lDvsJ5zwNTLTQmHfv4bUdGdn2YMuexauIa0W70DYcjG45IXNBmU5PfADht1HxxbCku0v7yss1j0obhpJy5YC0yALjwGbde7y0QbmB4ffWOyecPH9A4KtxFdihD7NPFACnTOKjZZLfH3LDqLWoBDmBmVxhbmy9pet+MuDu9j4+XoiMe8ZqbT6j6P4Rx1r4HJ81ZtGzXCo/eZ7J4FK9D7swiP9yPn2W35xo7LlAJHjIE2lv9BS15ycqauVfcnWhPmTx/MPy8buC3+3G/vIcsUfXEocCc+tQp7Vh3kniUgVGrkJuSIvIZdjiSJZrJ++bJPioKgJTIPIOYsd5iJJi5b3QqARn4h03G/7Ng0/yLv7KGOUj/ZYPD7S80R1WpaD0z57PGsNOqiB+lEAaq7IZ+Vw2oA4kj/0SbmifWEVDkF5U7gPGZU/xZ5V2kOnkCgBmppRXSY9Glq6fBZqsc= giulio@GIULIOLP';
 
@@ -10,6 +12,7 @@ export class ClaudeServerStack extends cdk.Stack {
     super(scope, id, props);
 
     // Pass via: cdk deploy --context telegramToken=xxx
+    const parameterPath = this.node.tryGetContext('agentConfigParameter');
     const telegramToken = this.node.tryGetContext('telegramToken') ?? 'REPLACE_ME';
 
     const vpc = ec2.Vpc.fromLookup(this, 'DefaultVpc', { isDefault: true });
@@ -64,6 +67,20 @@ export class ClaudeServerStack extends cdk.Stack {
     }));
 
     const userData = ec2.UserData.forLinux();
+    if (parameterPath) {
+      const revision = this.node.tryGetContext('bridgeRevision');
+      const sshKey = this.node.tryGetContext('sshPublicKey');
+      if (!/^\/[A-Za-z0-9_./-]+$/.test(parameterPath) || parameterPath.includes('..')) throw new Error('Invalid agentConfigParameter');
+      if (!/^[a-f0-9]{40}$/.test(revision || '')) throw new Error('bridgeRevision must be a full Git commit SHA');
+      if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+(?: .*)?$/.test(sshKey || '') || /[\r\n]/.test(sshKey)) throw new Error('sshPublicKey must be a public SSH key');
+      role.addToPolicy(new iam.PolicyStatement({
+        actions: ['ssm:GetParameter'],
+        resources: [this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: parameterPath.slice(1) })],
+      }));
+      const settings = Buffer.from(JSON.stringify({ parameter: parameterPath, region: this.region, revision, ssh_key: sshKey })).toString('base64');
+      const bootstrap = fs.readFileSync(path.join(__dirname, '../bootstrap/agent-host.sh'), 'utf8');
+      userData.addCommands(bootstrap.replace('__SETTINGS_BASE64__', settings));
+    } else {
     userData.addCommands(
       'set -euo pipefail',
       'exec > /var/log/user-data.log 2>&1',
@@ -199,6 +216,8 @@ export class ClaudeServerStack extends cdk.Stack {
       // ── Done ──────────────────────────────────────────────────────────────
       'echo "Bootstrap complete. SSH in and run: claude login, then: sudo systemctl start claude-channels"',
     );
+
+    }
 
     const instance = new ec2.Instance(this, 'Instance', {
       vpc,
